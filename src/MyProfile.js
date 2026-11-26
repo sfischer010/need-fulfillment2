@@ -1,5 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import NonprofitSearch from './NonprofitSearch';
+import NonprofitVerificationFields from './NonprofitVerificationFields';
+
+// How each verification status is shown to the user
+const NONPROFIT_STATUS_DISPLAY = {
+  pending: { label: 'Pending review', className: 'bg-yellow-100 text-yellow-800', text: "Our team is reviewing your organization. It will appear on the Needs Map once it's verified. We'll email you." },
+  approved: { label: '✓ Verified', className: 'bg-green-100 text-green-800', text: 'Your organization is verified and appears on the Needs Map.' },
+  rejected: { label: 'Not approved', className: 'bg-red-100 text-red-700', text: 'Update your details or upload your IRS determination letter, then save to submit again.' },
+  needs_review: { label: 'Needs review', className: 'bg-orange-100 text-orange-800', text: "Our monthly check couldn't find your EIN in the current IRS records, so it's hidden from the Needs Map until our team reviews it." },
+};
 
 function MyProfile() {
   const [email, setEmail] = useState('');
@@ -26,6 +35,17 @@ function MyProfile() {
   const [manualNonprofitState, setManualNonprofitState] = useState('');
   const [manualNonprofitZip, setManualNonprofitZip] = useState('');
   const [nonprofitEIN, setNonprofitEIN] = useState('');
+  // True when the profile loaded with a saved nonprofit (used for the red "will be deleted" warning)
+  const [hadSavedNonprofit, setHadSavedNonprofit] = useState(false);
+  // Verification
+  const [selectedNonprofitEIN, setSelectedNonprofitEIN] = useState(''); // EIN of the org picked in the search
+  const [nonprofitWebsite, setNonprofitWebsite] = useState('');
+  const [attestedRepresentative, setAttestedRepresentative] = useState(false);
+  const [irsLetter, setIrsLetter] = useState(null);
+  const [fileInputKey, setFileInputKey] = useState(0); // changing it clears the file picker after saving
+  const [nonprofitStatus, setNonprofitStatus] = useState('');
+  const [nonprofitReviewNote, setNonprofitReviewNote] = useState('');
+  const [nonprofitDocumentName, setNonprofitDocumentName] = useState('');
   const stateAbbreviationMapping = {
     "Alabama": "AL",
     "Alaska": "AK",
@@ -80,7 +100,11 @@ function MyProfile() {
   };
 
   useEffect(() => {
-    const fetchProfile = async () => {
+    console.log('[DEBUG] MyProfile MOUNTED');
+    return () => console.log('[DEBUG] MyProfile UNMOUNTED');
+  }, []);
+
+  const fetchProfile = async () => {
       try {
         const response = await fetch('http://localhost:5002/api/get-profile');
         if (!response.ok) {
@@ -98,15 +122,23 @@ function MyProfile() {
         setState(data.u_state || '');
         setZip(data.u_zip || '');
         setNeedsNow(data.u_hasneedsnow || false);
-        setGeoLocation(data.U_GeoLocation || '');
+        setGeoLocation(data.u_geolocation || '');
+        // Postgres returns column aliases in lowercase (nonprofitein, not NonprofitEIN)
         setIsNonprofit(!!data.nonprofitname); // Set based on nonprofit data presence
+        setHadSavedNonprofit(!!data.nonprofitname);
         setNonprofitName(data.nonprofitname || '');
-        setManualNonprofitName(data.ManualNonprofitName || '');
-        setManualNonprofitAddress(data.ManualNonprofitAddress || '');
-        setManualNonprofitCity(data.ManualNonprofitCity || '');
-        setManualNonprofitState(data.ManualNonprofitState || '');
-        setManualNonprofitZip(data.ManualNonprofitZip || '');
-        setNonprofitEIN(data.NonprofitEIN || '');
+        setManualNonprofitName(data.nonprofitname || '');
+        setManualNonprofitAddress(data.manualnonprofitaddress || '');
+        setManualNonprofitCity(data.manualnonprofitcity || '');
+        setManualNonprofitState(data.manualnonprofitstate || '');
+        setManualNonprofitZip(data.manualnonprofitzip || '');
+        setNonprofitEIN(data.nonprofitein || '');
+        setSelectedNonprofitEIN(data.nonprofitein || ''); // the saved org counts as the selected one
+        setNonprofitWebsite(data.nonprofitwebsite || '');
+        setAttestedRepresentative(!!data.nonprofitattested);
+        setNonprofitStatus(data.nonprofitstatus || '');
+        setNonprofitReviewNote(data.nonprofitreviewnote || '');
+        setNonprofitDocumentName(data.nonprofitdocumentname || '');
 
         console.log('State updated with profile data'); // Debug log to confirm state update
       } catch (error) {
@@ -115,9 +147,11 @@ function MyProfile() {
         setStatusType('failure');
         setIsStatusVisible(true);
       }
-    };
+  };
 
+  useEffect(() => {
     fetchProfile();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleGeolocate = () => {
@@ -159,8 +193,18 @@ function MyProfile() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+    console.log('[DEBUG] MyProfile handleSubmit started. zip =', zip, 'geoLocation =', geoLocation);
+
+    if (isNonprofit && !isManualNonprofit && !(nonprofitName && selectedNonprofitEIN)) {
+      setStatusMessage('Please click your organization in the search results to select it.');
+      setStatusType('failure');
+      setIsStatusVisible(true);
+      window.scrollTo(0, 0);
+      return;
+    }
+
     if (!geoLocation) {
+      console.log('[DEBUG] MyProfile stopped: no geoLocation');
       setStatusMessage('Please click "Geolocate Me" to provide your location.');
       setStatusType('failure');
       setIsStatusVisible(true);
@@ -175,26 +219,48 @@ function MyProfile() {
       U_State: state,
       U_Zip: zip,
       U_HasNeedsNow: needsNow,
-      U_RegistrationDate: new Date(),
-      U_Active: true,
       U_GeoLocation: geoLocation,
+      isNonprofit,
+      isManualNonprofit,
       NonprofitName: nonprofitName,
+      SelectedNonprofitEIN: selectedNonprofitEIN,
+      NonprofitEIN: nonprofitEIN,
+      ManualNonprofitName: manualNonprofitName,
+      ManualNonprofitAddress: manualNonprofitAddress,
+      ManualNonprofitCity: manualNonprofitCity,
+      ManualNonprofitState: manualNonprofitState,
+      ManualNonprofitZip: manualNonprofitZip,
+      NonprofitWebsite: nonprofitWebsite,
+      attestedRepresentative,
     };
+
+    // Sent as a form (not JSON) so the IRS letter file can be included
+    const formData = new FormData();
+    Object.entries(userData).forEach(([key, value]) => formData.append(key, value ?? ''));
+    if (isNonprofit && irsLetter) formData.append('irsLetter', irsLetter);
 
     try {
       const response = await fetch('http://localhost:5002/api/edit-profile', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(userData),
+        body: formData,
       });
+      console.log('[DEBUG] MyProfile sent:', userData);
+      console.log('[DEBUG] MyProfile edit-profile answered:', response.status, await response.clone().text());
 
       if (response.ok) {
-        setStatusMessage('Profile saved successfully!');
+        const message = await response.text();
+        setStatusMessage(message.includes('submitted for verification')
+          ? 'Profile saved! Your nonprofit has been submitted for verification. We emailed you a confirmation.'
+          : 'Profile saved successfully!');
         setStatusType('success');
+        setHadSavedNonprofit(isNonprofit); // a removed nonprofit is gone; a saved one now exists
+        setIrsLetter(null);
+        setFileInputKey((k) => k + 1);
+        fetchProfile(); // refresh the verification status shown on the page
       } else {
-        setStatusMessage('Failed to save profile.');
+        // Show the server's reason (e.g. nonprofit address not found) when it gives one
+        const reason = await response.text();
+        setStatusMessage(reason && reason.length < 300 ? reason : 'Failed to save profile.');
         setStatusType('failure');
       }
       setIsStatusVisible(true);
@@ -263,6 +329,29 @@ function MyProfile() {
             />
             I am operating as part of a nonprofit helping those in need
         </div>
+        {hadSavedNonprofit && !isNonprofit && (
+          <div className="bg-red-100 text-red-700 font-semibold p-2 rounded">
+            Warning: saving with this box unchecked will permanently delete your nonprofit
+            {nonprofitName ? ` (${nonprofitName})` : ''} from your profile and the Needs Map.
+          </div>
+        )}
+        {hadSavedNonprofit && isNonprofit && NONPROFIT_STATUS_DISPLAY[nonprofitStatus] && (
+          <div className="border rounded p-3 space-y-1">
+            <div>
+              <strong>Verification status: </strong>
+              <span className={`px-2 py-0.5 rounded text-sm font-semibold ${NONPROFIT_STATUS_DISPLAY[nonprofitStatus].className}`}>
+                {NONPROFIT_STATUS_DISPLAY[nonprofitStatus].label}
+              </span>
+            </div>
+            <p className="text-sm">{NONPROFIT_STATUS_DISPLAY[nonprofitStatus].text}</p>
+            {nonprofitReviewNote && nonprofitStatus !== 'approved' && (
+              <p className="text-sm"><strong>Reason:</strong> {nonprofitReviewNote}</p>
+            )}
+            {nonprofitStatus === 'approved' && (
+              <p className="text-sm text-gray-600">Changing the name, EIN, address or website will send it back for review.</p>
+            )}
+          </div>
+        )}
         {isNonprofit && (
           <div className="nonprofit-section space-y-4 border p-4 rounded">
             {/* Toggle button to switch between auto lookup and manual entry */}
@@ -280,12 +369,20 @@ function MyProfile() {
             {!isManualNonprofit ? (
               <>
                 <label>Search for your nonprofit:</label>
-                <NonprofitSearch onSelectNonprofit={setNonprofitName} />
-                {nonprofitName && (
-                  <div>
-                    <strong>Selected Nonprofit:</strong> {nonprofitName}
-                  </div>
-                )}
+                <NonprofitSearch
+                  onSelectNonprofit={(name, org) => {
+                    setNonprofitName(name);
+                    // Remember which org was picked; the user still types the EIN themselves and it must match
+                    setSelectedNonprofitEIN(org && org.ein ? String(org.ein) : '');
+                  }}
+                  onTextChange={() => {
+                    // Typing in the search box replaces any earlier pick until a new one is clicked
+                    setNonprofitName('');
+                    setSelectedNonprofitEIN('');
+                  }}
+                  isSelected={Boolean(nonprofitName && selectedNonprofitEIN)}
+                  selectedName={nonprofitName}
+                />
               </>
             ) : (
               <>
@@ -354,10 +451,24 @@ function MyProfile() {
                 type="text"
                 value={nonprofitEIN}
                 onChange={(e) => setNonprofitEIN(e.target.value)}
-                placeholder="Enter Nonprofit EIN"
+                placeholder="12-3456789"
                 required
               />
             </div>
+
+            <NonprofitVerificationFields
+              key={fileInputKey}
+              mode={isManualNonprofit ? 'manual' : 'search'}
+              ein={nonprofitEIN}
+              selectedEin={selectedNonprofitEIN}
+              website={nonprofitWebsite}
+              setWebsite={setNonprofitWebsite}
+              attested={attestedRepresentative}
+              setAttested={setAttestedRepresentative}
+              setIrsLetter={setIrsLetter}
+              existingDocumentName={nonprofitDocumentName}
+              userEmail={email}
+            />
           </div>
         )}
         

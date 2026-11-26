@@ -35,8 +35,66 @@ const NeedsMap: React.FC<NeedsMapProps> = ({ setCurrentPage }) => {
   const [showNeeds, setShowNeeds] = useState(true);
   const [showNonprofits, setShowNonprofits] = useState(false);
 
+  // Geolocation status state
+  const [geoLocationStatus, setGeoLocationStatus] = useState<'enabled' | 'disabled' | 'checking'>('checking');
+
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<Map | null>(null);
+
+  // Check geolocation status on mount
+  useEffect(() => {
+    const checkGeoLocation = () => {
+      const savedLat = localStorage.getItem('userLatitude');
+      const savedLon = localStorage.getItem('userLongitude');
+      
+      if (savedLat && savedLon) {
+        setGeoLocationStatus('enabled');
+        setUserLocation({
+          lng: parseFloat(savedLon),
+          lat: parseFloat(savedLat)
+        });
+      } else {
+        setGeoLocationStatus('disabled');
+      }
+    };
+    checkGeoLocation();
+  }, []);
+  // Handle enabling geolocation
+  const handleEnableGeolocation = () => {
+    if (navigator.geolocation) {
+      setGeoLocationStatus('checking');
+      
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const { latitude, longitude } = position.coords;
+          localStorage.setItem('userLatitude', latitude.toString());
+          localStorage.setItem('userLongitude', longitude.toString());
+          
+          setUserLocation({
+            lng: longitude,
+            lat: latitude
+          });
+          
+          setGeoLocationStatus('enabled');
+          
+          // Recenter map if already loaded
+          if (mapRef.current) {
+            mapRef.current.flyTo({
+              center: [longitude, latitude],
+              zoom: 14,
+              duration: 2000
+            });
+          }
+        },
+        (error) => {
+          console.error('Geolocation error:', error);
+          setGeoLocationStatus('disabled');
+        }
+      );
+    } else {
+      setGeoLocationStatus('disabled');
+    }
+  };
 
   // Redirect if not logged in
   useEffect(() => {
@@ -61,7 +119,9 @@ const NeedsMap: React.FC<NeedsMapProps> = ({ setCurrentPage }) => {
       try {
         const response = await fetch('http://localhost:5002/api/get-user-location');
         const locationData = await response.json();
-        setUserLocation({ lng: locationData.longitude, lat: locationData.latitude });
+        if (!localStorage.getItem('userLatitude')) {
+          setUserLocation({ lng: locationData.longitude, lat: locationData.latitude });
+        }
       } catch (error) {
         console.error('Error fetching user location:', error);
       }
@@ -81,6 +141,59 @@ const NeedsMap: React.FC<NeedsMapProps> = ({ setCurrentPage }) => {
     fetchUserLocation();
     fetchNonprofitsData();
   }, []);
+
+
+  // Geolocation Status Indicator
+  const GeolocationIndicator = () => {
+    if (geoLocationStatus === 'checking') {
+      return (
+        <div className="flex items-center gap-2">
+          <div className="animate-spin w-5 h-5 border-2 border-gray-400 border-t-blue-500 rounded-full"></div>
+          <span className="text-white text-sm">Checking...</span>
+        </div>
+      );
+    }
+
+    if (geoLocationStatus === 'enabled') {
+      return (
+        <button
+          onClick={() => navigate('/welcome')}
+          className="flex items-center gap-2 px-3 py-2 bg-green-500 hover:bg-green-600 rounded-md transition-all cursor-pointer group"
+          title="Location enabled • Click to update"
+        >
+          <svg 
+            xmlns="http://www.w3.org/2000/svg" 
+            className="w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(74,222,128,0.8)]" 
+            viewBox="0 0 24 24" 
+            fill="currentColor"
+          >
+            <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3c-.46-4.17-3.77-7.48-7.94-7.94V1h-2v2.06C6.83 3.52 3.52 6.83 3.06 11H1v2h2.06c.46 4.17 3.77 7.48 7.94 7.94V23h2v-2.06c4.17-.46 7.48-3.77 7.94-7.94H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/>
+          </svg>
+          <span className="text-white text-sm font-semibold">Enabled</span>
+        </button>
+      );
+    }
+
+    // Disabled state
+    return (
+      <button
+        onClick={handleEnableGeolocation}
+        className="flex items-center gap-2 px-3 py-2 bg-red-500 hover:bg-red-600 rounded-md transition-all cursor-pointer group"
+        title="Location disabled • Click to enable"
+      >
+        <svg 
+          xmlns="http://www.w3.org/2000/svg" 
+          className="w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(248,113,113,0.8)]" 
+          viewBox="0 0 24 24" 
+          fill="currentColor"
+        >
+          <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3c-.46-4.17-3.77-7.48-7.94-7.94V1h-2v2.06C6.83 3.52 3.52 6.83 3.06 11H1v2h2.06c.46 4.17 3.77 7.48 7.94 7.94V23h2v-2.06c4.17-.46 7.48-3.77 7.94-7.94H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/>
+          <line x1="2" y1="2" x2="22" y2="22" stroke="white" strokeWidth="2" strokeLinecap="round"/>
+        </svg>
+        <span className="text-white text-sm font-semibold">Not Enabled</span>
+      </button>
+    );
+  };
 
   // Initialize map once
   useEffect(() => {
@@ -334,21 +447,27 @@ const NeedsMap: React.FC<NeedsMapProps> = ({ setCurrentPage }) => {
   }, [showNeeds, showNonprofits]);
 
   return (
-    <div className="text-center" style={{ background: 'linear-gradient(to right, #2a2937, #5182f8' }}>
-      <div className="toggle-buttons">
-        <button
-          className="px-4 py-2 rounded-t-md rounded-b-none font-semibold text-white bg-white/20 border border-white/30 backdrop-blur-md shadow-md hover:bg-white/30 hover:shadow-lg hover:scale-105 transition focus:outline-none focus:ring-2 focus:ring-white"
-          onClick={() => setShowNeeds(!showNeeds)}
-        >
-          {showNeeds ? 'Hide Needs' : 'Show Needs'}
-        </button>
-        &nbsp;
-        <button
-          className="px-4 py-2 rounded-t-md rounded-b-none font-semibold text-white bg-white/20 border border-white/30 backdrop-blur-md shadow-md hover:bg-white/30 hover:shadow-lg hover:scale-105 transition focus:outline-none focus:ring-2 focus:ring-white"
-          onClick={() => setShowNonprofits(!showNonprofits)}
-        >
-          {showNonprofits ? 'Hide Organizations' : 'Show Organizations'}
-        </button>
+    <div className="text-center" style={{ background: 'linear-gradient(to right, #2a2937, #5182f8)' }}>
+      <div className="relative px-4 py-2">
+        <div className="toggle-buttons flex justify-center gap-2">
+          <button
+            className="px-4 py-2 rounded-t-md rounded-b-none font-semibold text-white bg-white/20 border border-white/30 backdrop-blur-md shadow-md hover:bg-white/30 hover:shadow-lg hover:scale-105 transition focus:outline-none focus:ring-2 focus:ring-white"
+            onClick={() => setShowNeeds(!showNeeds)}
+          >
+            {showNeeds ? 'Hide Needs' : 'Show Needs'}
+          </button>
+          <button
+            className="px-4 py-2 rounded-t-md rounded-b-none font-semibold text-white bg-white/20 border border-white/30 backdrop-blur-md shadow-md hover:bg-white/30 hover:shadow-lg hover:scale-105 transition focus:outline-none focus:ring-2 focus:ring-white"
+            onClick={() => setShowNonprofits(!showNonprofits)}
+          >
+            {showNonprofits ? 'Hide Organizations' : 'Show Organizations'}
+          </button>
+        </div>
+        
+        {/* Geolocation indicator */}
+        <div className="absolute top-2 right-4">
+          <GeolocationIndicator />
+        </div>
       </div>
       <div ref={mapContainerRef} style={{ width: '100%', height: '1024px', borderTop: '2px solid silver' }} />
     </div>

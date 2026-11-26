@@ -1,26 +1,41 @@
 import React, { useState } from 'react';
+import NonprofitSearch from './NonprofitSearch';
 
 function FeedbackForm() {
-  
-  // Build feedback form here...
-  // NEEDS: The feedback form should be a space where users can submit feedback about the Need Fulfillment application. It should include a text area for the feedback message, a checkbox indicating whether the user is an organization, and a submit button. If the user checks the organization box, an additional input field should appear for the organization name.
-  // The form should be styled with Tailwind CSS classes for a clean and modern look.
-  // Use React state to manage the form inputs and submission status.
-  // The form should handle submission by calling a backend endpoint, and display a thank you message upon successful submission.
-  // Use state to manage form inputs and submission status.
+
   const [message, setMessage] = useState('');
   const [isOrganization, setIsOrganization] = useState(false);
+  const [organizationName, setOrganizationName] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const feedbackData = {
-      message,
-      isOrganization,
-    };
-    console.log('Feedback submitted:', feedbackData);
-    setSubmitted(true);
-    // You can plug this into an API call here
+    setIsSending(true);
+    setErrorMessage('');
+
+    try {
+      const response = await fetch('http://localhost:5002/api/sendfeedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message,
+          isOrganization,
+          organizationName: isOrganization ? organizationName : '',
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      setSubmitted(true);
+    } catch (error) {
+      console.error('Error sending feedback:', error);
+      setErrorMessage('Sorry, your feedback could not be sent. Please try again.');
+    } finally {
+      setIsSending(false);
+    }
   };
 
   return (
@@ -30,6 +45,9 @@ function FeedbackForm() {
         <p className="text-green-600 font-bold">Thank you for your input!</p>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
+          {errorMessage && (
+            <div className="bg-red-100 text-red-700 p-2 rounded">{errorMessage}</div>
+          )}
           <div>
             <label htmlFor="message" className="block font-medium">Feedback</label>
             <textarea
@@ -52,16 +70,21 @@ function FeedbackForm() {
             <label htmlFor="isOrganization">I’m submitting on behalf of an organization</label>
           </div>
           {isOrganization && (
-            <div className="flex items-center">
-              <label htmlFor="orgName" className="mr-2">Organization Name:</label>
-              <input type="text" id="orgName" name="orgName" />
+            <div>
+              <NonprofitSearch onSelectNonprofit={(selectedName) => setOrganizationName(selectedName)} />
+              {organizationName && (
+                <div className="mt-2">
+                  <strong>Selected Organization:</strong> {organizationName}
+                </div>
+              )}
             </div>
           )}
           <button
             type="submit"
-            className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700"
+            disabled={isSending}
+            className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 disabled:opacity-50"
           >
-            Send Feedback
+            {isSending ? 'Sending...' : 'Send Feedback'}
           </button>
         </form>
       )}

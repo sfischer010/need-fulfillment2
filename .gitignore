@@ -2,3 +2,5 @@ node_modules
 # Ignore environment variables
 .env
 process.env
+# Uploaded nonprofit documents (private; never commit)
+uploads/

@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
 import NonprofitSearch from './NonprofitSearch';
+import NonprofitVerificationFields from './NonprofitVerificationFields';
+import { useNavigate } from 'react-router-dom';
+
+// Same rule the password is checked against below
+const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[@$!%*#?&])[A-Za-z\d@$!%*#?&]{8,}$/;
+const PASSWORD_RULES =
+  'Password must be at least 8 characters and contain at least one letter, one number, and one special character (@ $ ! % * # ? &)';
 
 function Register() {
   const [email, setEmail] = useState('');
@@ -11,11 +18,14 @@ function Register() {
   const [zip, setZip] = useState('');
   const [orgName, setOrgName] = useState('');
   const [needsNow, setNeedsNow] = useState(false);
-  const [geoLocation, setGeoLocation] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [statusType, setStatusType] = useState(''); // 'success' or 'failure'
   const [isStatusVisible, setIsStatusVisible] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
+  // Becomes true once the user leaves the Password field (or tries to register); from then on the
+  // password is checked as they type, so the red warning disappears as soon as it qualifies
+  const [passwordTouched, setPasswordTouched] = useState(false);
+  const passwordIsValid = PASSWORD_PATTERN.test(password);
+  const showPasswordWarning = passwordTouched && !passwordIsValid;
   const [isGeolocateClicked, setIsGeolocateClicked] = useState(false); // Track if geolocate is clicked
   const [isNonprofit, setIsNonprofit] = useState(false);
   const [isRegistered, setIsRegistered] = useState(false); // Track if the user has registered successfully
@@ -31,6 +41,11 @@ function Register() {
   const [manualNonprofitState, setManualNonprofitState] = useState('');
   const [manualNonprofitZip, setManualNonprofitZip] = useState('');
   const [nonprofitEIN, setNonprofitEIN] = useState('');
+  // Verification
+  const [selectedNonprofitEIN, setSelectedNonprofitEIN] = useState(''); // EIN of the org picked in the search
+  const [nonprofitWebsite, setNonprofitWebsite] = useState('');
+  const [attestedRepresentative, setAttestedRepresentative] = useState(false);
+  const [irsLetter, setIrsLetter] = useState(null);
   const stateAbbreviationMapping = {
     "Alabama": "AL",
     "Alaska": "AK",
@@ -83,82 +98,22 @@ function Register() {
     "Wisconsin": "WI",
     "Wyoming": "WY"
   };
-
-  const handleGeolocate = () => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const { latitude, longitude } = position.coords;
-          setGeoLocation(`${latitude},${longitude}`);
-          setStatusMessage(`Geolocation successful: ${latitude}, ${longitude}`);
-          setStatusType('success');
-          setIsStatusVisible(true);
-  
-          try {
-            const response = await fetch(`http://localhost:5002/api/geocode?latitude=${latitude}&longitude=${longitude}`);
-            if (!response.ok) {
-              throw new Error('Failed to fetch address details');
-            }
-            const data = await response.json();
-            setCity(data.city || '');
-            setState(stateAbbreviationMapping[data.state] || '');  // Map state name to its abbreviation
-            setZip(data.zip || '');
-          } catch (error) {
-            console.error('Error fetching address details:', error);
-          }
-        },
-        (error) => {
-          console.error('Geolocation error:', error);
-          setStatusMessage('Failed to retrieve geolocation.');
-          setStatusType('failure');
-          setIsStatusVisible(true);
-        }
-      );
-    } else {
-      setStatusMessage('Geolocation is not supported by this browser.');
-      setStatusType('failure');
-      setIsStatusVisible(true);
-    }
-  };
+  const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    if (!geoLocation) {
-      setStatusMessage('Please click "Geolocate Me" to provide your location.');
+
+    if (!passwordIsValid) {
+      setPasswordTouched(true); // shows the requirement in red bold
+      return;
+    }
+
+    if (isNonprofit && !isManualNonprofit && !(orgName && selectedNonprofitEIN)) {
+      setStatusMessage('Please click your organization in the search results to select it.');
       setStatusType('failure');
       setIsStatusVisible(true);
+      window.scrollTo(0, 0);
       return;
-    }
-
-    const passwordPattern = /^(?=.*[A-Za-z])(?=.*\d)(?=.*[@$!%*#?&])[A-Za-z\d@$!%*#?&]{8,}$/;
-    if (!passwordPattern.test(password)) {
-      setPasswordError('Password must contain at least one letter, one number, and one special character.');
-      return;
-    } else {
-      setPasswordError('');
-    }
-
-    // Determine the correct orgName and nonprofit details
-    let finalOrgName = orgName;
-    let nonprofitDetails = {};
-
-    if (isNonprofit) {
-      if (isManualNonprofit) {
-        finalOrgName = manualNonprofitName;
-        nonprofitDetails = {
-          address: manualNonprofitAddress,
-          city: manualNonprofitCity,
-          state: manualNonprofitState,
-          zip: manualNonprofitZip,
-          ein: nonprofitEIN,
-        };
-      } else {
-        nonprofitDetails = {
-          description: nonprofitDescription,
-          ein: nonprofitEIN,
-        };
-      }
     }
 
     const userData = {
@@ -170,29 +125,51 @@ function Register() {
       U_State: state,
       U_Zip: zip,
       U_HasNeedsNow: needsNow,
-      U_RegistrationDate: new Date(),
+      U_RegistrationDate: new Date().toISOString(),
       U_Active: true,
-      U_GeoLocation: geoLocation,
-      orgName: finalOrgName, // Include the correct orgName
-      ...nonprofitDetails, // Spread nonprofit details into the userData object
+      isNonprofit,
     };
+
+    if (isNonprofit) {
+      Object.assign(userData, {
+        isManualNonprofit,
+        NonprofitName: orgName,
+        SelectedNonprofitEIN: selectedNonprofitEIN,
+        NonprofitEIN: nonprofitEIN,
+        ManualNonprofitName: manualNonprofitName,
+        ManualNonprofitAddress: manualNonprofitAddress,
+        ManualNonprofitCity: manualNonprofitCity,
+        ManualNonprofitState: manualNonprofitState,
+        ManualNonprofitZip: manualNonprofitZip,
+        NonprofitWebsite: nonprofitWebsite,
+        attestedRepresentative,
+        description: isManualNonprofit ? '' : nonprofitDescription,
+      });
+    }
+
+    // Sent as a form (not JSON) so the IRS letter file can be included
+    const formData = new FormData();
+    Object.entries(userData).forEach(([key, value]) => formData.append(key, value ?? ''));
+    if (isNonprofit && irsLetter) formData.append('irsLetter', irsLetter);
 
     try {
       const response = await fetch('http://localhost:5002/api/register', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(userData),
+        body: formData,
       });
 
       if (response.ok) {
         setStatusMessage('Registered successfully! Please check your email to verify your account.');
         setStatusType('success');
         setIsRegistered(true); // Set the registration status to true
+        // Welcome page can save the location they allow to this new account
+        navigate('/welcome', { state: { justRegistered: true } });
       } else {
-        setStatusMessage('Failed to register user.');
+        // Show the server's reason (e.g. EIN doesn't match, IRS letter needed) when it gives one
+        const reason = response.status === 400 ? await response.text() : '';
+        setStatusMessage(reason && reason.length < 300 ? reason : 'Failed to register user.');
         setStatusType('failure');
+        window.scrollTo(0, 0);
       }
       setIsStatusVisible(true);
     } catch (error) {
@@ -225,21 +202,25 @@ function Register() {
     </div>
       {!isRegistered && ( // Hide the form if the user has registered successfully
         <>
-          <strong>Important: Geolocate Yourself!</strong>
-          <p className="nospace">Before proceeding, please click the <strong>"Geolocate Me"</strong> button. This is necessary for the Needs Map to center on your general location, ensuring that you can find nearby needs and resources effectively.</p>
           <form onSubmit={handleSubmit}>
-          <div className="form-group flex justify-start mb-4">
-            <button type="button" className="bg-green-600 text-white" onClick={handleGeolocate}>Geolocate Me</button>
-          </div>
             <div className="form-group">
               <label>E-mail (this will be your username):</label>
               <input type="text" value={email} onChange={(e) => setEmail(e.target.value)} required />
             </div>
-            <div className="form-group">
-              <label className="w-1/3">Password:</label>
-              <div className="w-2/3 flex flex-col">
-                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-                {passwordError && <p className="text-red-500 mt-1">{passwordError}</p>}
+            {/* Top-aligned so the label lines up with the box, not the middle of the box + hint */}
+            <div className="form-group" style={{ alignItems: 'flex-start' }}>
+              <label style={{ paddingTop: '0.5rem' }}>Password:</label>
+              <div className="flex flex-col" style={{ flexBasis: '65%' }}>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onBlur={() => { if (password) setPasswordTouched(true); }}
+                  required
+                />
+                <p className={`text-sm mt-1 ${showPasswordWarning ? 'text-red-600 font-bold' : 'text-gray-600'}`}>
+                  {PASSWORD_RULES}
+                </p>
               </div>
             </div>
             <div className="form-group">
@@ -300,16 +281,19 @@ function Register() {
                       <strong><label>Search for your nonprofit:</label></strong>
                     </div>
                     <NonprofitSearch 
-                      onSelectNonprofit={(selectedName) => {
-                        console.log("Selected Nonprofit:", selectedName); // Debug log
+                      onSelectNonprofit={(selectedName, org) => {
                         setOrgName(selectedName); // Ensure orgName is updated
-                      }} 
+                        // Remember which org was picked; the user still types the EIN themselves and it must match
+                        setSelectedNonprofitEIN(org && org.ein ? String(org.ein) : '');
+                      }}
+                      onTextChange={() => {
+                        // Typing in the search box replaces any earlier pick until a new one is clicked
+                        setOrgName('');
+                        setSelectedNonprofitEIN('');
+                      }}
+                      isSelected={Boolean(orgName && selectedNonprofitEIN)}
+                      selectedName={orgName}
                     />
-                    {orgName && (
-                      <div className="mt-4">
-                        <strong>Selected Nonprofit:</strong> {orgName}
-                      </div>
-                    )}
                     <div className="form-group mt-4">
                       <label className="block mb-1">Description:</label>
                       <textarea
@@ -408,6 +392,19 @@ function Register() {
                     </div>
                   </div>
                 )}
+
+                <NonprofitVerificationFields
+                  mode={isManualNonprofit ? 'manual' : 'search'}
+                  ein={nonprofitEIN}
+                  selectedEin={selectedNonprofitEIN}
+                  website={nonprofitWebsite}
+                  setWebsite={setNonprofitWebsite}
+                  attested={attestedRepresentative}
+                  setAttested={setAttestedRepresentative}
+                  setIrsLetter={setIrsLetter}
+                  existingDocumentName=""
+                  userEmail={email}
+                />
               </div>
             )}
             <div className="form-group flex justify-start mt-4">

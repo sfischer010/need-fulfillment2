@@ -441,7 +441,7 @@ const PostNeed: React.FC = () => {
           <button 
             type="button"
             onClick={handleFormSubmit}
-            className="px-6 py-2 bg-cyan-600 text-white rounded hover:bg-cyan-700 transition-colors"
+            className="px-6 py-2 bg-[#1f9ce9] text-white rounded hover:bg-[#19528a] transition-colors"
           >
             Post Need
           </button>
