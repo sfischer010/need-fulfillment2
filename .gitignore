@@ -4,3 +4,5 @@ node_modules
 process.env
 # Uploaded nonprofit documents (private; never commit)
 uploads/
+# Database migration scripts (kept locally, not in the repo)
+db/
